@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+  <title>🔮 魔法咒语练习室</title>
+  <style>
+    body {
+      font-family: 'Segoe UI', 'Times New Roman', serif;
+      background: #1a0c2e;
+      color: #e0d6ff;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      margin: 0;
+      padding: 20px;
+      box-sizing: border-box;
+    }
+    .parchment {
+      background: #2d1b4e;
+      background-image: radial-gradient(ellipse at top, #4a2d6e, #1e0f35);
+      border: 2px solid #b89b5b;
+      border-radius: 24px;
+      padding: 30px 20px;
+      max-width: 400px;
+      width: 100%;
+      text-align: center;
+      box-shadow: 0 0 30px rgba(180, 130, 255, 0.4);
+    }
+    h1 { font-size: 2rem; margin-bottom: 5px; color: #f5e6a3; text-shadow: 0 0 10px #c9a063; }
+    .sub { font-size: 0.9rem; color: #cbbfef; margin-bottom: 25px; }
+    select, button {
+      width: 100%;
+      padding: 14px;
+      margin: 10px 0;
+      border-radius: 40px;
+      border: none;
+      font-size: 1.1rem;
+      font-weight: bold;
+      font-family: inherit;
+      box-sizing: border-box;
+    }
+    select {
+      background: #f5f0e7;
+      color: #2d1b4e;
+    }
+    button {
+      background: #b89b5b;
+      color: #1a0c2e;
+      letter-spacing: 2px;
+      cursor: pointer;
+      transition: all 0.2s;
+      box-shadow: 0 0 15px #b89b5b88;
+    }
+    button:active { transform: scale(0.97); background: #dbb45c; }
+    .result-box {
+      margin-top: 25px;
+      background: rgba(0,0,0,0.35);
+      border-radius: 20px;
+      padding: 20px;
+      backdrop-filter: blur(10px);
+    }
+    .spell-target { font-size: 1.5rem; color: #f5e6a3; margin: 5px 0; }
+    .recognized { font-size: 1.3rem; color: #ffffff; margin: 10px 0; word-break: break-word; }
+    .accuracy { font-size: 1.8rem; font-weight: bold; margin: 10px 0; }
+    .status { font-size: 0.9rem; color: #bca7ff; }
+    .error { color: #ff9e9e; }
+  </style>
+</head>
+<body>
+  <div class="parchment">
+    <h1>⚡ 魔法咒语练习</h1>
+    <div class="sub">霍格沃茨 · 语音识别教室</div>
+
+    <label for="spellSelect" style="display:block; text-align:left; margin-bottom:4px;">选择你要练习的咒语：</label>
+    <select id="spellSelect">
+      <option value="lumos">Lumos （荧光闪烁）</option>
+      <option value="nox">Nox （诺克斯）</option>
+      <option value="accio">Accio （飞来咒）</option>
+      <option value="expecto patronum">Expecto Patronum （呼神护卫）</option>
+    </select>
+
+    <button id="startBtn">🪄 开始念咒</button>
+    <button id="stopBtn" style="display:none;">⏹️ 停止聆听</button>
+
+    <div class="result-box">
+      <div>🎯 目标咒语</div>
+      <div class="spell-target" id="targetDisplay">Lumos</div>
+      <hr style="border-color:#4a2d6e; margin:15px 0;">
+      <div>🗣️ 你念的是</div>
+      <div class="recognized" id="recognizedText">---</div>
+      <div>✨ 准确度</div>
+      <div class="accuracy" id="accuracyDisplay">--%</div>
+      <div class="status" id="statusText">按下按钮，念出咒语</div>
+    </div>
+  </div>
+
+  <script>
+    // ---------- 语音识别初始化 ----------
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      alert("你的浏览器不支持语音识别，请使用最新版 Chrome 或 Edge 打开。");
+    }
+
+    const recognition = new SpeechRecognition();
+    recognition.lang = 'en-US';        // 咒语以英文为主，中文可换成 'zh-CN'
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+
+    // 界面元素
+    const spellSelect = document.getElementById('spellSelect');
+    const targetDisplay = document.getElementById('targetDisplay');
+    const recognizedText = document.getElementById('recognizedText');
+    const accuracyDisplay = document.getElementById('accuracyDisplay');
+    const statusText = document.getElementById('statusText');
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+
+    let currentSpell = 'lumos';        // 当前选中的咒语
+    let isRecognitionActive = false;   // 状态锁
+    let isRestarting = false;          // 是否正在强制中断重启，避免 onend 误关
+
+    // 更新目标咒语显示
+    function updateTarget() {
+      currentSpell = spellSelect.value;
+      targetDisplay.textContent = spellSelect.options[spellSelect.selectedIndex].text.split('（')[0].trim();
+    }
+    spellSelect.addEventListener('change', updateTarget);
+    updateTarget();
+
+    // 计算字符串相似度 (Levenshtein 距离)
+    function similarity(s1, s2) {
+      s1 = s1.toLowerCase().replace(/[^a-z\s]/g, '').trim();
+      s2 = s2.toLowerCase().replace(/[^a-z\s]/g, '').trim();
+      if (s1 === s2) return 100;
+      if (!s1 || !s2) return 0;
+
+      const len1 = s1.length, len2 = s2.length;
+      const dp = Array.from({length: len1+1}, (_, i) => [i]);
+      for (let j=0; j<=len2; j++) dp[0][j] = j;
+
+      for (let i=1; i<=len1; i++) {
+        for (let j=1; j<=len2; j++) {
+          dp[i][j] = s1[i-1] === s2[j-1]
+            ? dp[i-1][j-1]
+            : Math.min(dp[i-1][j], dp[i][j-1], dp[i-1][j-1]) + 1;
+        }
+      }
+      const distance = dp[len1][len2];
+      const maxLen = Math.max(len1, len2);
+      return Math.round((1 - distance/maxLen) * 100);
+    }
+
+    // 识别结果处理
+    recognition.onresult = function(event) {
+      const transcript = event.results[0][0].transcript;
+      recognizedText.textContent = transcript || '(未识别到声音)';
+      const acc = similarity(transcript, currentSpell);
+      accuracyDisplay.textContent = acc + '%';
+
+      if (acc >= 90) {
+        accuracyDisplay.style.color = '#b5ff8c';
+        statusText.textContent = '✨ 完美！教授给你加十分！';
+      } else if (acc >= 60) {
+        accuracyDisplay.style.color = '#ffe08c';
+        statusText.textContent = '📖 还差一点，再练习一次吧。';
+      } else {
+        accuracyDisplay.style.color = '#ff9e9e';
+        statusText.textContent = '💥 咒语似乎没有灵验…再试试。';
+      }
+      stopListening();
+    };
+
+    recognition.onerror = function(event) {
+      recognizedText.textContent = '---';
+      accuracyDisplay.textContent = '--%';
+      accuracyDisplay.style.color = '#e0d6ff';
+      statusText.innerHTML = `<span class="error">⚠️ 错误：${event.error}</span>`;
+      stopListening();
+    };
+
+    recognition.onend = function() {
+      // 如果是强制中断重启，不执行界面重置
+      if (isRestarting) return;
+      if (isRecognitionActive) {
+        stopListening();
+      }
+    };
+
+    // 开始聆听（无 setTimeout，直接调用）
+    function startListening() {
+      // 如果正在识别中，强制中断上一次
+      if (isRecognitionActive) {
+        isRestarting = true;          // 告诉 onend 别重置界面
+        recognition.abort();         // 同步强制停止（会触发 onend）
+        isRestarting = false;
+      }
+
+      try {
+        recognition.start();
+        isRecognitionActive = true;
+        startBtn.style.display = 'none';
+        stopBtn.style.display = 'block';
+        recognizedText.textContent = '正在聆听...';
+        accuracyDisplay.textContent = '--%';
+        accuracyDisplay.style.color = '#e0d6ff';
+        statusText.textContent = '🎤 对着手机念出咒语...';
+      } catch (e) {
+        statusText.innerHTML = `<span class="error">启动失败：${e.message}</span>`;
+        isRecognitionActive = false;
+        startBtn.style.display = 'block';
+        stopBtn.style.display = 'none';
+      }
+    }
+
+    function stopListening() {
+      try {
+        recognition.stop();
+      } catch(e) {}
+      isRecognitionActive = false;
+      startBtn.style.display = 'block';
+      stopBtn.style.display = 'none';
+    }
+
+    startBtn.addEventListener('click', startListening);
+    stopBtn.addEventListener('click', stopListening);
+  </script>
+</body>
+</html>
